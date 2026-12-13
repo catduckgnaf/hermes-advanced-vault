@@ -1,0 +1,37 @@
+name: advanced-vault
+label: Advanced Vault
+kind: standalone
+version: 0.1.0
+author: catduck
+homepage: https://github.com/catduckgnaf/hermes-advanced-vault
+description: >
+  A read-only Obsidian vault viewer as its own page in Hermes Desktop: file tree, rendered Markdown, search,
+  [[wikilinks]] and backlinks, properties, embedded images and an Open in Obsidian link. Shows the active
+  profile's vault (its WIKI_PATH, or the vaults setting); other profiles' vaults only when all_profiles is on.
+  Never writes to a vault or to .obsidian/. One CLI command, no hooks, no tools.
+requires_hermes: ">=1.0.0"
+provides_tools: []
+provides_hooks: []
+provides_cli_commands:
+  - advanced-vault
+config_schema:
+  vaults:
+    type: list
+    label: Vault folders
+    description: Absolute paths of more vault folders for this profile, shown after its WIKI_PATH.
+    default: []
+  use_wiki_path:
+    type: boolean
+    label: Use WIKI_PATH
+    description: Show the folder named by this profile's WIKI_PATH as its first vault.
+    default: true
+  all_profiles:
+    type: boolean
+    label: Show every profile's vault
+    description: Off shows only this profile's vaults. On adds a tab for every other profile that names a vault, read under that profile's own config and secrets.
+    default: false
+  ignore:
+    type: list
+    label: Hidden paths
+    description: Folder or file patterns to leave out (fnmatch, e.g. raw or _archive or *.canvas). Dot folders such as .obsidian are always hidden.
+    default: []

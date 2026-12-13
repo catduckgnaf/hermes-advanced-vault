@@ -1,0 +1,10 @@
+{
+  "name": "advanced-vault",
+  "label": "Advanced Vault",
+  "description": "A read-only Obsidian vault viewer. The page lives in the Desktop app; the web dashboard only mounts the backend.",
+  "icon": "BookOpen",
+  "version": "0.1.0",
+  "tab": { "hidden": true },
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}
