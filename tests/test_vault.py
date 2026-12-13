@@ -127,6 +127,12 @@ def test_note_has_properties_blocks_backlinks_and_obsidian_link(vault):
     assert [b["path"] for b in home["backlinks"]] == ["beds/Raised beds.md"]
 
 
+def test_no_obsidian_folder_means_no_obsidian_link(tmp_path):
+    write(tmp_path / "Plain", "a.md", "x")
+    v = core.Vault(str(tmp_path / "Plain"))
+    assert v.obsidian_name is None and v.note("a.md")["obsidian_url"] is None
+
+
 def test_links_inside_code_are_not_backlinks(vault):
     assert core.raw_links("x `[[a]]`\n```\n[[b]]\n```\n[[c]] [d](d.md) [e](https://e.org)") == ["c", "d.md"]
 

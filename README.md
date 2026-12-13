@@ -19,7 +19,7 @@ The agent already writes to the vault (an LLM Wiki, research notes, logs). This 
 - **Properties:** the note's YAML frontmatter as a property list.
 - **Images:** `![[image.png]]` and `![](image.png)` embeds from the vault, with `|300` widths. Remote images are never fetched; they show as links.
 - **Search** across note names and text (every word must match; name matches first).
-- **Open in Obsidian** (`obsidian://open?vault=...&file=...`) for the machine that has Obsidian. The vault name is the nearest folder above the note that holds `.obsidian/`.
+- **Open in Obsidian** (`obsidian://open?vault=...&file=...`) for the machine that has Obsidian. The vault name is the nearest folder above the note that holds `.obsidian/`; a vault without one on the gateway host gets no button rather than a guessed link.
 - **Back** through the notes you followed; the page remembers the last note per vault.
 
 Nothing is ever written: not the notes, not `.obsidian/`, not a cache on disk.

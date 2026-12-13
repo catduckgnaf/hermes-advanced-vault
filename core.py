@@ -210,7 +210,8 @@ def open_vault(vault_id: str) -> "Vault":
 
 def obsidian_vault(path: Path) -> tuple[Optional[str], str]:
     """The Obsidian vault holding ``path`` (the nearest folder with ``.obsidian/``) and ``path``'s place in it.
-    Only looks for the folder; never reads it. Falls back to ``path`` itself."""
+    Only looks for the folder; never reads it. ``(None, "")`` when there is none: no guessed vault name, so the
+    page shows no Open in Obsidian button rather than a link to a vault that does not exist."""
     try:
         here = path.resolve()
     except OSError:
@@ -221,7 +222,7 @@ def obsidian_vault(path: Path) -> tuple[Optional[str], str]:
         if (folder / ".obsidian").is_dir():
             rel = here.relative_to(folder).as_posix()
             return folder.name, "" if rel == "." else rel
-    return here.name, ""
+    return None, ""
 
 
 # --------------------------------------------------------------------------- the vault
