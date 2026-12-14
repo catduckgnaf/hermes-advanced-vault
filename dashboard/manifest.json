@@ -1,7 +1,7 @@
 {
   "name": "advanced-vault",
-  "label": "Advanced Vault",
-  "description": "A read-only Obsidian vault viewer. The page lives in the Desktop app; the web dashboard only mounts the backend.",
+  "label": "Obsidian",
+  "description": "Your Obsidian vaults: a tree of every configured vault, with Markdown notes you can read, create and edit. The page lives in the Desktop app; the web dashboard only mounts the backend.",
   "icon": "BookOpen",
   "version": "0.1.0",
   "tab": { "hidden": true },

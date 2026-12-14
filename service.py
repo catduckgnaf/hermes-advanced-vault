@@ -1,5 +1,6 @@
 """What the page and the CLI ask for. Never raises to a caller that renders a page: a refused request becomes
-``{"ok": False, "message": ...}``. Reads only; nothing here writes a file."""
+``{"ok": False, "message": ..., "code": ...}``. Reads, plus ``create_note`` and ``save_note`` (Markdown notes only,
+in a writable vault; see ``core``)."""
 from __future__ import annotations
 
 import logging
@@ -14,7 +15,7 @@ def _guard(fn: Callable[[], dict]) -> dict:
     try:
         return {"ok": True, **fn()}
     except core.VaultError as exc:
-        return {"ok": False, "message": str(exc)}
+        return {"ok": False, "message": str(exc), "code": exc.code}
     except Exception as exc:  # a broken note or an unreadable folder must not take the page down
         log.warning("advanced-vault: %s", exc)
         return {"ok": False, "message": "The vault could not be read."}
@@ -34,6 +35,14 @@ def tree(vault: str) -> dict:
 
 def note(vault: str, path: str) -> dict:
     return _guard(lambda: {"vault": vault, **core.open_vault(vault).note(path)})
+
+
+def create_note(vault: str, path: str, text: str) -> dict:
+    return _guard(lambda: {"vault": vault, **core.open_vault(vault).create_note(path, text)})
+
+
+def save_note(vault: str, path: str, text: str, revision: str) -> dict:
+    return _guard(lambda: {"vault": vault, **core.open_vault(vault).save_note(path, text, revision)})
 
 
 def image(vault: str, path: str) -> dict:

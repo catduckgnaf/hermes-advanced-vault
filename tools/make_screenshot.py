@@ -1,4 +1,4 @@
-"""Render assets/screenshot.png: the Vault page in Hermes Desktop with sample data (no real vault), headless Edge.
+"""Render assets/screenshot.png: the Obsidian page in Hermes Desktop with sample data (no real vault), headless Edge.
 
 Usage: python tools/make_screenshot.py
 """
@@ -8,9 +8,10 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 EDGE = os.environ.get("EDGE", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
 W, H = 1600, 860
 
-TREE = [(0, "folder-open", "concepts"), (1, "md", "Companion planting"), (1, "md on", "Tomatoes"), (1, "md", "Watering"),
-        (0, "folder-open", "entities"), (1, "md", "Raised beds"), (1, "md", "Seed vault"), (1, "img", "tomato-bed.png"),
-        (0, "folder", "queries"), (0, "folder", "raw"), (0, "md", "index"), (0, "md", "log")]
+TREE = [(0, "root", "Garden / Wiki"), (1, "folder-open", "concepts"), (2, "md", "Companion planting"), (2, "md on", "Tomatoes"), (2, "md", "Watering"),
+        (1, "folder-open", "entities"), (2, "md", "Raised beds"), (2, "md", "Seed vault"), (2, "img", "tomato-bed.png"),
+        (1, "folder", "queries"), (1, "folder", "raw"), (1, "md", "index"), (1, "md", "log"),
+        (0, "root", "Kitchen notes"), (0, "root", "Workshop log")]
 
 tree = "".join(f'<div class="n {cls}" style="padding-left:{8 + d * 14}px"><i></i>{name}</div>' for d, cls, name in TREE)
 
@@ -59,14 +60,13 @@ h2{{font-size:26px;margin:8px 0 14px}}
 </style></head><body>
 <div class="side"><div class="brand">Hermes Agent</div><div class="nav">
 <div>Chats</div><div>Agents</div><div>Connections</div><div>Hermes Market</div><div>Library</div><div>Routines</div><hr>
-<div>Kanban</div><div>Advanced Inbox</div><div>GitHub 3</div><div class="on">Vault</div></div></div>
+<div>Kanban</div><div>Advanced Inbox</div><div>GitHub 3</div><div class="on">Obsidian</div></div></div>
 <div class="page">
-<div class="head"><h1>Vault</h1><span class="sub">Garden / Wiki · garden · read only</span>
-<span class="search">Search notes</span><span class="ref">Refresh</span></div>
-<div class="tabs"><div class="seg"><span class="on">garden</span><span>kitchen</span><span>workshop</span></div></div>
+<div class="head"><h1>Obsidian</h1><span class="sub">3 vaults · default · read/write</span>
+<span class="btn">New note</span><span class="search">Search notes</span><span class="ref">Refresh</span></div>
 <div class="body"><div class="tree">{tree}</div>
 <div class="main"><div class="doc">
-<div class="crumbs"><span>concepts</span><span class="fill"></span><span>edited 2 hr. ago</span><span class="btn">Open in Obsidian</span></div>
+<div class="crumbs"><span>concepts</span><span class="fill"></span><span>edited 2 hr. ago</span><span class="btn">Edit</span><span class="btn">Open in Obsidian</span></div>
 <h2>Tomatoes</h2>
 <dl class="props"><dt>tags</dt><dd><span>garden</span><span>summer</span></dd><dt>planted</dt><dd>2026-05-20</dd><dt>source</dt><dd>raw/seed-catalog.md</dd></dl>
 <div class="md">

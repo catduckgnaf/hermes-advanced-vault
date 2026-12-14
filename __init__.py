@@ -1,9 +1,10 @@
-"""advanced-vault: a read-only Obsidian vault viewer as its own page in Hermes Desktop.
+"""advanced-vault (shown as "Obsidian"): your Obsidian vaults as their own page in Hermes Desktop.
 
-The page (``desktop/plugin.js``, route ``/advanced-vault``) shows the active profile's vault (its ``WIKI_PATH``
-or the ``vaults`` setting): file tree, rendered Markdown, search, wikilinks, backlinks, properties and images,
-read through ``dashboard/plugin_api.py``. Other profiles' vaults appear only with ``all_profiles: true``.
-Nothing is ever written. One CLI command; no hooks, no tools.
+The page (``desktop/plugin.js``, route ``/advanced-vault``) shows the active profile's vaults (its ``WIKI_PATH``
+and the ``vaults`` setting) as one tree: rendered Markdown, search, wikilinks, backlinks, properties and images,
+through ``dashboard/plugin_api.py``. Markdown notes in those vaults can be created and edited (``allow_writes``,
+on by default); nothing is ever deleted, renamed or moved. Other profiles' vaults appear only with
+``all_profiles: true`` and stay read only. One CLI command; no hooks, no tools.
 """
 from __future__ import annotations
 
