@@ -91,6 +91,30 @@ def test_search_applies_every_query_word(vault_dir):
     assert found == ["long.md"]
 
 
+def test_relative_markdown_links_resolve_from_the_source_folder(vault_dir):
+    write(vault_dir, "B.md", "root B\n")
+    write(vault_dir, "folder/B.md", "folder B\n")
+    write(vault_dir, "folder/A.md", "[md](B.md) and [[B]]\n")
+    v = core.Vault(str(vault_dir))
+    assert v.link_target("B.md", "folder/A.md", relative=True) == "folder/B.md"
+    assert v.link_target("B", "folder/A.md") == "B.md"      # a wikilink keeps the vault-root first order
+    paths: list[str] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("t") == "wikilink":
+                paths.append(node["path"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(v.note("folder/A.md")["blocks"])
+    assert paths == ["folder/B.md", "B.md"]     # the Markdown link goes beside the note, the wikilink to the root
+    assert [b["path"] for b in v.backlinks("folder/B.md")] == ["folder/A.md"]
+
+
 def test_directory_symlinks_are_not_followed(vault, vault_dir, tmp_path):
     try:
         (vault_dir / "elsewhere").symlink_to(tmp_path / "outside", target_is_directory=True)

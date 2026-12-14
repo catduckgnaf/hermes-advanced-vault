@@ -372,9 +372,11 @@ class Vault:
         self._names_cache = names
         return names
 
-    def link_target(self, target: str, source: str = "", names: Optional[dict] = None) -> Optional[str]:
-        """Where ``[[target]]`` (or a relative Markdown link) in ``source`` points, the way Obsidian picks:
-        an exact path first, then a name match, nearest to the source folder."""
+    def link_target(self, target: str, source: str = "", names: Optional[dict] = None,
+                    relative: bool = False) -> Optional[str]:
+        """Where ``[[target]]`` in ``source`` points, the way Obsidian picks: an exact path first, then a name
+        match, nearest to the source folder. A relative Markdown link (``relative=True``) is read from the
+        source note's folder first, then from the vault root."""
         target = urllib.parse.unquote(target.split("#", 1)[0].split("|", 1)[0]).strip().replace("\\", "/")
         if not target:
             return source or None
@@ -384,7 +386,8 @@ class Vault:
         folder = source.rsplit("/", 1)[0] if "/" in source else ""
         tries = [target, target + NOTE_EXT]
         if folder and not target.startswith("/"):
-            tries += [f"{folder}/{target}", f"{folder}/{target}{NOTE_EXT}"]
+            beside = [f"{folder}/{target}", f"{folder}/{target}{NOTE_EXT}"]
+            tries = beside + tries if relative else tries + beside
         for t in tries:
             t = _normal(t)
             if t and t in files:
@@ -399,7 +402,7 @@ class Vault:
             return None
         return sorted(found, key=lambda f: (not f.startswith(folder + "/") if folder else False, f.count("/"), f))[0]
 
-    def _raw_links(self, rel: str) -> list[str]:
+    def _raw_links(self, rel: str) -> list[tuple[str, bool]]:
         path = self.root / rel
         try:
             st = path.stat()
@@ -411,9 +414,9 @@ class Vault:
         if hit is not None:
             return hit
         if st.st_size > MAX_NOTE_BYTES:
-            links: list[str] = []
+            links: list[tuple[str, bool]] = []
         else:
-            links = raw_links(_read_text(path))
+            links = raw_link_refs(_read_text(path))
         with _cache_lock:
             if len(_link_cache) > _LINK_CACHE_MAX:
                 _link_cache.clear()
@@ -427,7 +430,7 @@ class Vault:
         for other in self.notes():
             if other == rel:
                 continue
-            if any(self.link_target(t, other, names) == rel for t in self._raw_links(other)):
+            if any(self.link_target(t, other, names, relative=r) == rel for t, r in self._raw_links(other)):
                 out.append({"path": other, "title": title_of(other)})
         return sorted(out, key=lambda r: r["title"].lower())
 
@@ -547,11 +550,16 @@ FENCE_RE = re.compile(r"^(\s*)(```|~~~)")
 
 def raw_links(text: str) -> list[str]:
     """Every link target in a note (wikilinks and relative Markdown links), outside code."""
+    return [t for t, _ in raw_link_refs(text)]
+
+
+def raw_link_refs(text: str) -> list[tuple[str, bool]]:
+    """``(target, relative)`` for every link in a note, outside code; ``relative`` is true for Markdown links."""
     _, body = split_frontmatter(text)
     body = re.sub(r"(?ms)^([ \t]*)(```|~~~).*?^\1\2[ \t]*$", "", body)
     body = re.sub(r"`[^`\n]*`", "", body)
-    out = [m.group(1) for m in WIKILINK_RE.finditer(body)]
-    out += [m.group(1) for m in MDLINK_RE.finditer(body) if not _external(m.group(1))]
+    out = [(m.group(1), False) for m in WIKILINK_RE.finditer(body)]
+    out += [(m.group(1), True) for m in MDLINK_RE.finditer(body) if not _external(m.group(1))]
     return out
 
 
@@ -881,7 +889,7 @@ class Renderer:
     def _image(self, src: str, alt: str) -> dict:
         if _external(src):  # remote images are not fetched: shown as a link instead
             return {"t": "link", "href": src, "c": [{"t": "text", "v": alt or src}]}
-        path = self.vault.link_target(urllib.parse.unquote(src), self.source, self.names)
+        path = self.vault.link_target(urllib.parse.unquote(src), self.source, self.names, relative=True)
         width = int(alt.rsplit("|", 1)[1]) if re.match(r"^.*\|\d{1,4}$", alt) else None
         return {"t": "image", "path": path, "alt": alt.split("|")[0], "width": width, "missing": path is None}
 
@@ -896,7 +904,7 @@ class Renderer:
                 return {"t": "text", "v": label}
             return {"t": "link", "href": href, "c": content}
         target, _, anchor = href.partition("#")
-        path = self.vault.link_target(target, self.source, self.names)
+        path = self.vault.link_target(target, self.source, self.names, relative=True)
         return {"t": "wikilink", "path": path, "anchor": slug(urllib.parse.unquote(anchor)) if anchor else "",
                 "missing": path is None, "c": content}
 
