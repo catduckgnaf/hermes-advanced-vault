@@ -55,6 +55,7 @@ BAD_NAME_CHARS = re.compile(r'[<>:"|?*#^\[\]\x00-\x1f\x7f]')
 CAN_WRITE = (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
              and all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.stat, os.unlink)))
 _write_lock = threading.Lock()
+NO_LINKS = "This folder's filesystem has no hard links, so notes cannot be saved here without risking another program's edit. Nothing was saved."
 OBSIDIAN_UP = 6            # how many parent folders to look through for the vault's .obsidian folder
 ID_RE = re.compile(r"^([A-Za-z0-9_.-]{1,64})/(\d{1,3})$")
 
@@ -587,6 +588,13 @@ class Vault:
         compare-and-swap rename, so the note is first moved aside (an atomic rename, which takes exactly the file
         that was there), the moved file is checked against the revision, and only then is the new text linked in
         (a link never replaces a name that appeared meanwhile). A changed note is put back and nothing is saved."""
+        probe = f".{secrets.token_hex(8)}.probe"
+        try:  # a filesystem without hard links cannot put a moved-aside note back safely: refuse before moving it
+            os.link(tmp, probe, src_dir_fd=dfd, dst_dir_fd=dfd)
+        except OSError as exc:
+            log.warning("advanced-vault: hard link failed: %s", exc)
+            raise VaultError(NO_LINKS)
+        os.unlink(probe, dir_fd=dfd)
         bak = f".{secrets.token_hex(8)}.bak"
         try:
             os.rename(leaf, bak, src_dir_fd=dfd, dst_dir_fd=dfd)
@@ -680,11 +688,9 @@ class Vault:
                     os.link(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)  # fails if the name appeared meanwhile
                 except FileExistsError:
                     raise VaultConflict("A note with that name already exists.")
-                except OSError:  # a filesystem without hard links: the lock and a fresh look are the guard
-                    if self._read_leaf(dfd, leaf) is not None:
-                        raise VaultConflict("A note with that name already exists.")
-                    os.replace(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
-                    tmp = None
+                except OSError as exc:  # no hard links here, so there is no way to create without overwriting
+                    log.warning("advanced-vault: hard link failed: %s", exc)
+                    raise VaultError(NO_LINKS)
             else:
                 self._swap_in(dfd, leaf, tmp, revision)
             try:

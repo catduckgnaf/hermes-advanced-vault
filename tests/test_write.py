@@ -157,7 +157,8 @@ def test_save_goes_through_a_temp_file_in_the_same_folder(vault, root, monkeypat
     real = os.link
 
     def spy(src, dst, **k):
-        seen.append((src, dst, (root / src).read_text()))  # new text is complete before it is linked in
+        if dst == "index.md":
+            seen.append((src, dst, (root / src).read_text()))  # new text is complete before it is linked in
         return real(src, dst, **k)
     monkeypatch.setattr(core.os, "link", spy)
     note = vault.note("index.md")
@@ -183,6 +184,22 @@ def test_external_save_after_the_check_is_not_overwritten(vault, root, monkeypat
         vault.save_note("index.md", "my text\n", note["revision"])
     assert (root / "index.md").read_text() == "# Home\nedited in Obsidian\n"
     assert [p.name for p in root.iterdir() if p.name.endswith((".tmp", ".bak"))] == []
+
+
+@needs_nofollow
+def test_no_hard_links_refuses_create_and_save_and_changes_nothing(vault, root, monkeypatch):
+    note = vault.note("index.md")
+
+    def nolink(*a, **k):
+        raise OSError(1, "Operation not permitted")
+    monkeypatch.setattr(core.os, "link", nolink)
+    with pytest.raises(core.VaultError):
+        vault.create_note("fresh.md", "x\n")
+    with pytest.raises(core.VaultError):
+        vault.save_note("index.md", "y\n", note["revision"])
+    assert not (root / "fresh.md").exists()
+    assert (root / "index.md").read_text() == "# Home\n"
+    assert [p.name for p in root.iterdir() if p.name.startswith(".") and p.suffix in (".tmp", ".bak", ".probe")] == []
 
 
 @needs_nofollow
