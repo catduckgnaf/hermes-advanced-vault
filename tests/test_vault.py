@@ -67,6 +67,22 @@ def test_resolve_refuses_symlinks_out_of_the_vault(vault, vault_dir, tmp_path):
     assert vault.resolve("alias.md") == (vault_dir / "index.md").resolve()
 
 
+def test_symlink_to_a_hidden_or_ignored_target_is_not_listed_read_or_searched(vault_dir):
+    write(vault_dir, ".private/secret.md", "hidden zebra content\n")
+    try:
+        (vault_dir / "public.md").symlink_to(vault_dir / ".private" / "secret.md")
+        (vault_dir / "clip-link.md").symlink_to(vault_dir / "raw" / "clip.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlinks here")
+    v = core.Vault(str(vault_dir), ignore=["raw"])
+    assert "public.md" not in v.files()
+    assert "clip-link.md" not in v.files()
+    for rel in ("public.md", "clip-link.md"):
+        with pytest.raises(core.VaultError):
+            v.resolve(rel)
+    assert "index.md" in v.files()
+
+
 def test_directory_symlinks_are_not_followed(vault, vault_dir, tmp_path):
     try:
         (vault_dir / "elsewhere").symlink_to(tmp_path / "outside", target_is_directory=True)

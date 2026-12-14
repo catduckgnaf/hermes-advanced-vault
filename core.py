@@ -279,16 +279,29 @@ class Vault:
             raise VaultError("No such file in the vault.")
         if real != self.root and self.root not in real.parents:
             raise VaultError("That path leaves the vault.")
+        if not self._visible_target(real):
+            raise VaultError("Hidden files are not shown.")  # a link into .obsidian/ or an ignored folder
         if not real.is_file():
             raise VaultError("Not a file.")
         return real
 
+    def _visible_target(self, real: Path) -> bool:
+        """False when a resolved path inside the vault sits under a hidden or ignored segment."""
+        try:
+            rel = real.relative_to(self.root).as_posix()
+        except ValueError:
+            return False
+        if rel == ".":
+            return True
+        return not any(p.startswith(".") for p in rel.split("/")) and not self.ignored(rel)
+
     def _inside(self, path: Path) -> bool:
+        """A symlink counts only when its target is in the vault and not under a hidden or ignored segment."""
         try:
             real = path.resolve(strict=True)
         except (OSError, RuntimeError):
             return False
-        return real == self.root or self.root in real.parents
+        return (real == self.root or self.root in real.parents) and self._visible_target(real)
 
     def files(self) -> list[str]:
         """Every visible file, relative, sorted. Hidden and ignored entries are skipped; a symlink counts only
