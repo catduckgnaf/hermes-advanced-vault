@@ -83,6 +83,14 @@ def test_symlink_to_a_hidden_or_ignored_target_is_not_listed_read_or_searched(va
     assert "index.md" in v.files()
 
 
+def test_search_applies_every_query_word(vault_dir):
+    write(vault_dir, "long.md", "one two three four five six seven eight nine\n")
+    write(vault_dir, "short.md", "one two three four five six seven eight\n")
+    v = core.Vault(str(vault_dir))
+    found = [r["path"] for r in v.search("one two three four five six seven eight nine")["results"]]
+    assert found == ["long.md"]
+
+
 def test_directory_symlinks_are_not_followed(vault, vault_dir, tmp_path):
     try:
         (vault_dir / "elsewhere").symlink_to(tmp_path / "outside", target_is_directory=True)

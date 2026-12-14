@@ -472,7 +472,7 @@ class Vault:
 
     def search(self, query: str, limit: int = MAX_RESULTS) -> dict:
         """Notes whose name or text holds every word of ``query`` (case-insensitive), name matches first."""
-        words = [w for w in str(query or "").lower().split() if w][:8]
+        words = [w for w in str(query or "").lower().split() if w]
         if not words or sum(len(w) for w in words) < 2:
             return {"query": query, "results": [], "partial": False}
         started, partial = time.monotonic(), False
