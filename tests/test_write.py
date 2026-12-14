@@ -137,32 +137,67 @@ def test_size_limit(vault, root):
 @needs_nofollow
 def test_failed_replace_keeps_the_old_note_and_cleans_the_temp_file(vault, root, monkeypatch):
     note = vault.note("index.md")
-    real = os.replace
+    real = os.link
 
-    def boom(*a, **k):
-        raise OSError(28, "No space left on device")
-    monkeypatch.setattr(core.os, "replace", boom)
+    def boom(src, dst, **k):
+        if src.endswith(".tmp"):  # the new text cannot be linked in; restoring the old note must still work
+            raise OSError(28, "No space left on device")
+        return real(src, dst, **k)
+    monkeypatch.setattr(core.os, "link", boom)
     with pytest.raises(core.VaultError):
         vault.save_note("index.md", "new text\n", note["revision"])
-    monkeypatch.setattr(core.os, "replace", real)
+    monkeypatch.setattr(core.os, "link", real)
     assert (root / "index.md").read_text() == "# Home\n"
-    assert [p.name for p in root.iterdir() if p.name.endswith(".tmp")] == []
+    assert [p.name for p in root.iterdir() if p.name.endswith((".tmp", ".bak"))] == []
 
 
 @needs_nofollow
 def test_save_goes_through_a_temp_file_in_the_same_folder(vault, root, monkeypatch):
     seen = []
-    real = os.replace
+    real = os.link
 
     def spy(src, dst, **k):
-        seen.append((src, dst, (root / src).read_text(), (root / dst).read_text()))  # new text is complete before the swap
+        seen.append((src, dst, (root / src).read_text()))  # new text is complete before it is linked in
         return real(src, dst, **k)
-    monkeypatch.setattr(core.os, "replace", spy)
+    monkeypatch.setattr(core.os, "link", spy)
     note = vault.note("index.md")
     vault.save_note("index.md", "after\n", note["revision"])
-    (src, dst, new_text, old_text), = seen
+    (src, dst, new_text), = seen
     assert src.startswith(".") and src.endswith(".tmp") and dst == "index.md"
-    assert (new_text, old_text) == ("after\n", "# Home\n")
+    assert new_text == "after\n" and (root / "index.md").read_text() == "after\n"
+    assert [p.name for p in root.iterdir() if p.name.endswith((".tmp", ".bak"))] == []
+
+
+@needs_nofollow
+def test_external_save_after_the_check_is_not_overwritten(vault, root, monkeypatch):
+    """Another process saves the note after the revision was read but before the swap: its text survives."""
+    note = vault.note("index.md")
+    real = os.rename
+
+    def external_save_then_rename(src, dst, **k):
+        if src == "index.md":
+            (root / "index.md").write_text("# Home\nedited in Obsidian\n")
+        return real(src, dst, **k)
+    monkeypatch.setattr(core.os, "rename", external_save_then_rename)
+    with pytest.raises(core.VaultConflict):
+        vault.save_note("index.md", "my text\n", note["revision"])
+    assert (root / "index.md").read_text() == "# Home\nedited in Obsidian\n"
+    assert [p.name for p in root.iterdir() if p.name.endswith((".tmp", ".bak"))] == []
+
+
+@needs_nofollow
+def test_new_file_appearing_in_the_swap_gap_is_kept(vault, root, monkeypatch):
+    note = vault.note("index.md")
+    real = os.link
+
+    def appears(src, dst, **k):
+        if dst == "index.md" and src.endswith(".tmp"):
+            (root / "index.md").write_text("made by another process\n")
+        return real(src, dst, **k)
+    monkeypatch.setattr(core.os, "link", appears)
+    with pytest.raises(core.VaultConflict):
+        vault.save_note("index.md", "my text\n", note["revision"])
+    assert (root / "index.md").read_text() == "made by another process\n"
 
 
 @needs_nofollow

@@ -315,7 +315,7 @@ function Editor({ ctx, vault, note, go, onDone, setDirty }) {
     jsxs('div', { className: 'avt-bar', children: [
       jsx(Button, { size: 'sm', onClick: () => save.mutate(), disabled: !dirty || save.isPending,
         children: save.isPending ? 'Saving' : 'Save' }),
-      jsx(Button, { size: 'sm', variant: 'ghost', onClick: () => onDone(false), disabled: save.isPending, children: 'Cancel' }),
+      jsx(Button, { size: 'sm', variant: 'ghost', onClick: () => go.guard(() => onDone(false)), disabled: save.isPending, children: 'Cancel' }),
       jsx('span', { className: 'avt-foot', style: { margin: 0 }, children: dirty ? 'Unsaved changes' : 'No changes' })
     ] }),
     conflict && jsxs('div', { className: 'avt-note avt-warn', children: [conflict + ' ',
@@ -445,6 +445,7 @@ function VaultPage({ ctx }) {
       ctx.storage.set('last', { vault, path })
     }),
     back: () => guarded(() => setStack(s => s.slice(0, -1))),
+    guard: guarded,
     external: url => open(ctx, url)
   }
   const pickProfile = p => guarded(() => { setProfile(p); ctx.storage.set('profile', p); setText(''); setStack([]); setCreating(false) })

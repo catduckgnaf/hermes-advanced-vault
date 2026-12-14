@@ -581,6 +581,39 @@ class Vault:
         finally:
             os.close(fd)
 
+    @classmethod
+    def _swap_in(cls, dfd: int, leaf: str, tmp: str, revision: Optional[str]) -> None:
+        """Put ``tmp`` in place of ``leaf`` without overwriting a change made by another process. POSIX has no
+        compare-and-swap rename, so the note is first moved aside (an atomic rename, which takes exactly the file
+        that was there), the moved file is checked against the revision, and only then is the new text linked in
+        (a link never replaces a name that appeared meanwhile). A changed note is put back and nothing is saved."""
+        bak = f".{secrets.token_hex(8)}.bak"
+        try:
+            os.rename(leaf, bak, src_dir_fd=dfd, dst_dir_fd=dfd)
+        except FileNotFoundError:
+            raise VaultConflict("This note was moved or removed since you opened it.")
+        done = False
+        try:
+            moved = cls._read_leaf(dfd, bak)
+            if moved is None or hashlib.sha256(moved[0]).hexdigest() != revision:
+                raise VaultConflict("This note changed on disk while it was being saved. Nothing was saved.")
+            try:
+                os.link(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+            except FileExistsError:
+                raise VaultConflict("This note was changed on disk while it was being saved. Nothing was saved.")
+            done = True
+        finally:
+            if done:
+                os.unlink(bak, dir_fd=dfd)
+            else:  # restore the note that was moved aside, unless another process already made a new one
+                try:
+                    os.link(bak, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    os.unlink(bak, dir_fd=dfd)
+                except FileExistsError:
+                    log.warning("advanced-vault: kept %s, the text another process saved over a note", bak)
+                except OSError as exc:
+                    log.warning("advanced-vault: could not restore %s: %s", bak, exc)
+
     def create_note(self, rel: Any, text: Any) -> dict:
         """Make a new note (and any missing folders). Refuses a name that already exists."""
         return self._write(rel, text, None, create=True)
@@ -653,11 +686,7 @@ class Vault:
                     os.replace(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
                     tmp = None
             else:
-                now = os.stat(leaf, dir_fd=dfd, follow_symlinks=False)
-                if (now.st_ino, now.st_mtime_ns, now.st_size) != (before.st_ino, before.st_mtime_ns, before.st_size):
-                    raise VaultConflict("This note changed on disk while it was being saved. Nothing was saved.")
-                os.replace(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
-                tmp = None
+                self._swap_in(dfd, leaf, tmp, revision)
             try:
                 os.fsync(dfd)
             except OSError:
