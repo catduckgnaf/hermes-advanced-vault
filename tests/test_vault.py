@@ -114,6 +114,7 @@ def test_relative_markdown_links_resolve_from_the_source_folder(vault_dir):
     assert paths == ["folder/B.md", "B.md"]     # the Markdown link goes beside the note, the wikilink to the root
     assert [b["path"] for b in v.backlinks("folder/B.md")] == ["folder/A.md"]
     write(vault_dir, "other/missing.md", "elsewhere\n")
+    v = core.Vault(str(vault_dir))   # a Vault caches its file list, so read the new note with a fresh one
     assert v.link_target("missing.md", "folder/A.md", relative=True) is None   # no name-match fallback
     assert v.link_target("missing", "folder/A.md") == "other/missing.md"       # wikilinks still match by name
 
