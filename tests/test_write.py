@@ -13,6 +13,12 @@ service = sys.modules["advanced_vault"].service
 needs_nofollow = pytest.mark.skipif(not core.CAN_WRITE, reason="no O_NOFOLLOW directory fds here")
 
 
+def test_writing_is_available_on_posix():
+    """Guards against every write test being skipped because the capability probe is wrong."""
+    if os.name == "posix":
+        assert core.CAN_WRITE, "O_NOFOLLOW directory-fd writes should be available on POSIX"
+
+
 def write(root: Path, rel: str, text: str = "") -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)

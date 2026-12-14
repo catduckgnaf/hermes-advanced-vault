@@ -50,8 +50,10 @@ REV_RE = re.compile(r"^[0-9a-f]{64}$")
 # Characters Obsidian and common filesystems refuse in a name, plus # ^ [ ] which break wikilinks.
 BAD_NAME_CHARS = re.compile(r'[<>:"|?*#^\[\]\x00-\x1f\x7f]')
 # Writes walk folders with directory file descriptors and O_NOFOLLOW; without them (Windows) writing is off.
-CAN_WRITE = (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd
-             and os.replace in os.supports_dir_fd and os.mkdir in os.supports_dir_fd)
+# (``os.replace`` and ``os.link`` take src_dir_fd/dst_dir_fd, which ``os.supports_dir_fd`` does not list; they are
+# there wherever ``open``, ``mkdir``, ``stat`` and ``unlink`` take ``dir_fd``.)
+CAN_WRITE = (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+             and all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.stat, os.unlink)))
 _write_lock = threading.Lock()
 OBSIDIAN_UP = 6            # how many parent folders to look through for the vault's .obsidian folder
 ID_RE = re.compile(r"^([A-Za-z0-9_.-]{1,64})/(\d{1,3})$")
