@@ -376,7 +376,7 @@ class Vault:
                     relative: bool = False) -> Optional[str]:
         """Where ``[[target]]`` in ``source`` points, the way Obsidian picks: an exact path first, then a name
         match, nearest to the source folder. A relative Markdown link (``relative=True``) is read from the
-        source note's folder first, then from the vault root."""
+        source note's folder first, then from the vault root, and never by name alone."""
         target = urllib.parse.unquote(target.split("#", 1)[0].split("|", 1)[0]).strip().replace("\\", "/")
         if not target:
             return source or None
@@ -392,6 +392,8 @@ class Vault:
             t = _normal(t)
             if t and t in files:
                 return t
+        if relative:  # a Markdown link names a path, never a bare note name
+            return None
         names = self._names() if names is None else names
         leaf = target.rsplit("/", 1)[-1].lower()
         found = names.get(leaf) or []

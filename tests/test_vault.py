@@ -113,6 +113,9 @@ def test_relative_markdown_links_resolve_from_the_source_folder(vault_dir):
     walk(v.note("folder/A.md")["blocks"])
     assert paths == ["folder/B.md", "B.md"]     # the Markdown link goes beside the note, the wikilink to the root
     assert [b["path"] for b in v.backlinks("folder/B.md")] == ["folder/A.md"]
+    write(vault_dir, "other/missing.md", "elsewhere\n")
+    assert v.link_target("missing.md", "folder/A.md", relative=True) is None   # no name-match fallback
+    assert v.link_target("missing", "folder/A.md") == "other/missing.md"       # wikilinks still match by name
 
 
 def test_directory_symlinks_are_not_followed(vault, vault_dir, tmp_path):
