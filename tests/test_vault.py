@@ -67,6 +67,58 @@ def test_resolve_refuses_symlinks_out_of_the_vault(vault, vault_dir, tmp_path):
     assert vault.resolve("alias.md") == (vault_dir / "index.md").resolve()
 
 
+def test_symlink_to_a_hidden_or_ignored_target_is_not_listed_read_or_searched(vault_dir):
+    write(vault_dir, ".private/secret.md", "hidden zebra content\n")
+    try:
+        (vault_dir / "public.md").symlink_to(vault_dir / ".private" / "secret.md")
+        (vault_dir / "clip-link.md").symlink_to(vault_dir / "raw" / "clip.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlinks here")
+    v = core.Vault(str(vault_dir), ignore=["raw"])
+    assert "public.md" not in v.files()
+    assert "clip-link.md" not in v.files()
+    for rel in ("public.md", "clip-link.md"):
+        with pytest.raises(core.VaultError):
+            v.resolve(rel)
+    assert "index.md" in v.files()
+
+
+def test_search_applies_every_query_word(vault_dir):
+    write(vault_dir, "long.md", "one two three four five six seven eight nine\n")
+    write(vault_dir, "short.md", "one two three four five six seven eight\n")
+    v = core.Vault(str(vault_dir))
+    found = [r["path"] for r in v.search("one two three four five six seven eight nine")["results"]]
+    assert found == ["long.md"]
+
+
+def test_relative_markdown_links_resolve_from_the_source_folder(vault_dir):
+    write(vault_dir, "B.md", "root B\n")
+    write(vault_dir, "folder/B.md", "folder B\n")
+    write(vault_dir, "folder/A.md", "[md](B.md) and [[B]]\n")
+    v = core.Vault(str(vault_dir))
+    assert v.link_target("B.md", "folder/A.md", relative=True) == "folder/B.md"
+    assert v.link_target("B", "folder/A.md") == "B.md"      # a wikilink keeps the vault-root first order
+    paths: list[str] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("t") == "wikilink":
+                paths.append(node["path"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(v.note("folder/A.md")["blocks"])
+    assert paths == ["folder/B.md", "B.md"]     # the Markdown link goes beside the note, the wikilink to the root
+    assert [b["path"] for b in v.backlinks("folder/B.md")] == ["folder/A.md"]
+    write(vault_dir, "other/missing.md", "elsewhere\n")
+    v = core.Vault(str(vault_dir))   # a Vault caches its file list, so read the new note with a fresh one
+    assert v.link_target("missing.md", "folder/A.md", relative=True) is None   # no name-match fallback
+    assert v.link_target("missing", "folder/A.md") == "other/missing.md"       # wikilinks still match by name
+
+
 def test_directory_symlinks_are_not_followed(vault, vault_dir, tmp_path):
     try:
         (vault_dir / "elsewhere").symlink_to(tmp_path / "outside", target_is_directory=True)
