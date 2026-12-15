@@ -1,20 +1,29 @@
-"""advanced-vault core: read-only access to Obsidian vaults, one or more per Hermes profile.
+"""advanced-vault core: read and write access to Obsidian vaults, one or more per Hermes profile.
 
 Where the vaults are: the active profile's ``WIKI_PATH`` (read through ``agent.secret_scope.get_secret``) and
 the plugin setting ``vaults``. Other profiles' vaults are listed only when the active profile sets
 ``all_profiles: true``; each is then read under that profile's own home override, so its own config and its own
 secret scope decide where its vault is.
 
-Everything here reads. Nothing is written: not the vault, not ``.obsidian/``, not a cache on disk. Every path a
-caller names is checked against the vault root first (no absolute paths, no ``..``, no hidden segments, no
-symlink that leaves the vault). Stdlib only; frontmatter goes through Hermes' ``hermes_yaml.safe_load``.
+Reads never write. Writes exist for Markdown notes only (create and save; no delete, rename or move), only in a
+vault of the active profile that is ``writable`` (the ``allow_writes`` setting), and never in ``.obsidian/`` or
+any hidden or ignored path. Every path a caller names is checked against the vault root first (no absolute
+paths, no ``..``, no hidden segments). A write walks the folders with ``O_NOFOLLOW`` file descriptors, so it
+never passes through a symlink, writes a temp file in the target folder, fsyncs it and renames it over the note
+(or links it in, for a new note), and refuses a note that changed since it was opened. Stdlib only; frontmatter
+goes through Hermes' ``hermes_yaml.safe_load``.
 """
 from __future__ import annotations
 
 import base64
+import errno
 import fnmatch
+import hashlib
+import logging
 import os
 import re
+import secrets
+import stat
 import threading
 import time
 import urllib.parse
@@ -23,8 +32,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 PLUGIN = "advanced-vault"
+log = logging.getLogger("advanced-vault")
 WIKI_ENV = "WIKI_PATH"
-DEFAULTS: dict[str, Any] = {"vaults": [], "all_profiles": False, "use_wiki_path": True, "ignore": []}
+DEFAULTS: dict[str, Any] = {"vaults": [], "all_profiles": False, "use_wiki_path": True, "ignore": [],
+                            "allow_writes": True}
 NOTE_EXT = ".md"
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
           ".webp": "image/webp", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".avif": "image/avif"}
@@ -33,13 +44,35 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_FILES = 20_000
 MAX_RESULTS = 50
 SEARCH_SECONDS = 4.0
+MAX_NAME_BYTES = 255
+MAX_DEPTH = 12                # folders and the note name in one path
+REV_RE = re.compile(r"^[0-9a-f]{64}$")
+# Characters Obsidian and common filesystems refuse in a name, plus # ^ [ ] which break wikilinks.
+BAD_NAME_CHARS = re.compile(r'[<>:"|?*#^\[\]\x00-\x1f\x7f]')
+# Writes walk folders with directory file descriptors and O_NOFOLLOW; without them (Windows) writing is off.
+# (``os.replace`` and ``os.link`` take src_dir_fd/dst_dir_fd, which ``os.supports_dir_fd`` does not list; they are
+# there wherever ``open``, ``mkdir``, ``stat`` and ``unlink`` take ``dir_fd``.)
+CAN_WRITE = (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+             and all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.stat, os.unlink)))
+_write_lock = threading.Lock()
+NO_LINKS = "This folder's filesystem has no hard links, so notes cannot be saved here without risking another program's edit. Nothing was saved."
 OBSIDIAN_UP = 6            # how many parent folders to look through for the vault's .obsidian folder
 ID_RE = re.compile(r"^([A-Za-z0-9_.-]{1,64})/(\d{1,3})$")
 
 
 class VaultError(Exception):
     """A request the vault refuses: unknown vault, a path outside it, a file too large. The message is safe to
-    show on the page."""
+    show on the page. ``code`` tells the page why: ``refused``, ``readonly`` or ``conflict``."""
+    code = "refused"
+
+
+class VaultReadOnly(VaultError):
+    code = "readonly"
+
+
+class VaultConflict(VaultError):
+    """The note changed (or appeared) since the caller read it. Nothing was written."""
+    code = "conflict"
 
 
 # --------------------------------------------------------------------------- profiles and settings
@@ -104,6 +137,7 @@ def settings() -> dict:
         pass
     out["vaults"], out["ignore"] = _list(out["vaults"]), _list(out["ignore"])
     out["all_profiles"] = out["all_profiles"] is True
+    out["allow_writes"] = out["allow_writes"] is not False
     out["use_wiki_path"] = out["use_wiki_path"] is not False
     return out
 
@@ -178,13 +212,19 @@ def catalog() -> dict:
     return {"active_profile": me, "all_profiles": conf["all_profiles"], "tabs": tabs}
 
 
+def writes_allowed(profile: str) -> bool:
+    """Only the active profile's own vaults can be written, and only while its ``allow_writes`` is on."""
+    return bool(CAN_WRITE and profile == profile_name(profile_home()) and settings()["allow_writes"])
+
+
 def describe(profile: str, index: int, spec: dict) -> dict:
     path = Path(spec["path"])
     ok = path.is_dir()
     name, _prefix = obsidian_vault(path) if ok else (None, "")
     label = path.name if path.name.lower() != "wiki" or not path.parent.name else f"{path.parent.name} / {path.name}"
     return {"id": f"{profile}/{index}", "profile": profile, "name": label, "path": str(path),
-            "source": spec["source"], "available": ok, "obsidian_vault": name}
+            "source": spec["source"], "available": ok, "obsidian_vault": name,
+            "writable": ok and writes_allowed(profile)}
 
 
 def open_vault(vault_id: str) -> "Vault":
@@ -205,7 +245,8 @@ def open_vault(vault_id: str) -> "Vault":
         specs = other_profile_vault_specs(homes[profile])
     if index >= len(specs):
         raise VaultError("No such vault.")
-    return Vault(specs[index]["path"], ignore=specs[index]["ignore"], vault_id=vault_id)
+    return Vault(specs[index]["path"], ignore=specs[index]["ignore"], vault_id=vault_id,
+                 writable=writes_allowed(profile))
 
 
 def obsidian_vault(path: Path) -> tuple[Optional[str], str]:
@@ -235,7 +276,7 @@ _LINK_CACHE_MAX = 50_000
 class Vault:
     """One vault root. Every path in and out is relative to it, with ``/`` separators."""
 
-    def __init__(self, path: str, ignore: Optional[list[str]] = None, vault_id: str = ""):
+    def __init__(self, path: str, ignore: Optional[list[str]] = None, vault_id: str = "", writable: bool = False):
         try:
             self.root = Path(path).expanduser().resolve(strict=True)
         except (OSError, RuntimeError):
@@ -243,6 +284,7 @@ class Vault:
         if not self.root.is_dir():
             raise VaultError("The vault path is not a folder.")
         self.id = vault_id
+        self.writable = bool(writable and CAN_WRITE)
         self.ignore = [p.strip().strip("/") for p in (ignore or []) if p and p.strip().strip("/")]
         self.obsidian_name, self.obsidian_prefix = obsidian_vault(self.root)
         self._files: Optional[list[str]] = None
@@ -259,9 +301,9 @@ class Vault:
                 return True
         return False
 
-    def resolve(self, rel: Any) -> Path:
-        """The file ``rel`` names inside the vault, or VaultError. Refuses absolute paths, ``..``, hidden
-        segments (``.obsidian``), ignored paths and anything a symlink takes outside the vault."""
+    def _parts(self, rel: Any) -> list[str]:
+        """The segments of a vault path, or VaultError for an absolute path, ``..``, a hidden segment (``.obsidian``)
+        or an ignored path."""
         if not isinstance(rel, str) or not rel or len(rel) > 1024 or "\x00" in rel or "\\" in rel:
             raise VaultError("Not a vault path.")
         if rel.startswith("/") or re.match(r"^[A-Za-z]:", rel) or "://" in rel:
@@ -273,6 +315,12 @@ class Vault:
             raise VaultError("Hidden files are not shown.")
         if self.ignored(rel):
             raise VaultError("That path is ignored.")
+        return parts
+
+    def resolve(self, rel: Any) -> Path:
+        """The file ``rel`` names inside the vault, or VaultError. Refuses absolute paths, ``..``, hidden
+        segments (``.obsidian``), ignored paths and anything a symlink takes outside the vault."""
+        self._parts(rel)
         try:
             real = (self.root / rel).resolve(strict=True)
         except (OSError, RuntimeError):
@@ -303,6 +351,14 @@ class Vault:
             return False
         return (real == self.root or self.root in real.parents) and self._visible_target(real)
 
+    def _inside_visible(self, path: Path) -> bool:
+        """A symlink counts only when its target is in the vault and not under a hidden or ignored segment."""
+        try:
+            real = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return False
+        return (real == self.root or self.root in real.parents) and self._visible_target(real)
+
     def files(self) -> list[str]:
         """Every visible file, relative, sorted. Hidden and ignored entries are skipped; a symlink counts only
         when it stays inside the vault; directory symlinks are never followed."""
@@ -319,7 +375,7 @@ class Vault:
                 rel = rel_top + n
                 if n.startswith(".") or self.ignored(rel):
                     continue
-                if (base / n).is_symlink() and not self._inside(base / n):
+                if (base / n).is_symlink() and not self._inside_visible(base / n):
                     continue
                 out.append(rel)
                 if len(out) >= MAX_FILES:
@@ -445,13 +501,223 @@ class Vault:
         st = path.stat()
         if st.st_size > MAX_NOTE_BYTES:
             raise VaultError("That note is too large to show (over 2 MB).")
-        text = _read_text(path)
+        with open(path, "rb") as fh:
+            raw = fh.read(MAX_NOTE_BYTES + 1)
+        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            raw.decode("utf-8")
+            clean = True
+        except UnicodeDecodeError:
+            clean = False
+        # Editable only when writing is on here, the bytes are valid UTF-8, and no symlink lies on the way.
+        editable = bool(self.writable and clean and path == self.root.joinpath(*rel.split("/")))
         meta, body = split_frontmatter(text)
         names = self._names()
         blocks = Renderer(self, rel, names).blocks(body)
         return {"path": rel, "title": title_of(rel), "frontmatter": meta, "blocks": blocks,
                 "backlinks": self.backlinks(rel), "modified": st.st_mtime, "size": st.st_size,
-                "obsidian_url": self.obsidian_url(rel)}
+                "obsidian_url": self.obsidian_url(rel), "writable": self.writable, "editable": editable,
+                "revision": hashlib.sha256(raw).hexdigest(), "text": text if editable else None}
+
+    # ------------------------------------------------------------------ writing
+
+    def _write_target(self, rel: Any) -> tuple[list[str], str]:
+        """``(folders, leaf)`` for a Markdown note path a write may name, or VaultError."""
+        if not self.writable:
+            raise VaultReadOnly("This vault is read only here.")
+        parts = self._parts(rel)
+        if len(parts) > MAX_DEPTH:
+            raise VaultError("That path is nested too deeply.")
+        leaf = parts[-1]
+        if not leaf.lower().endswith(NOTE_EXT) or len(leaf) <= len(NOTE_EXT):
+            raise VaultError("Only Markdown notes (.md) can be written.")
+        for p in parts:
+            if BAD_NAME_CHARS.search(p) or p != p.strip() or p.endswith(".") \
+                    or len(p.encode("utf-8", "replace")) > MAX_NAME_BYTES:
+                raise VaultError("A name in that path has characters a vault cannot use (# ^ [ ] | : * ? < > \\ \").")
+        return parts[:-1], leaf
+
+    def _open_dir(self, folders: list[str], create: bool) -> int:
+        """A directory fd for ``folders`` below the vault root, walked one segment at a time with ``O_NOFOLLOW``
+        so no symlink is ever crossed. Missing folders are made only when ``create`` is set."""
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(self.root, flags)
+        try:
+            for name in folders:
+                try:
+                    nxt = os.open(name, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    if not create:
+                        raise VaultError("No such folder in the vault.")
+                    os.mkdir(name, 0o777, dir_fd=fd)
+                    nxt = os.open(name, flags, dir_fd=fd)
+                except OSError:
+                    raise VaultError("A folder in that path is a link or not a folder.")
+                os.close(fd)
+                fd = nxt
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @staticmethod
+    def _read_leaf(dfd: int, leaf: str) -> Optional[tuple[bytes, os.stat_result]]:
+        """The note's bytes and stat read through ``dfd`` without following a symlink; ``None`` if absent."""
+        try:
+            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0), dir_fd=dfd)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
+                raise VaultError("That note is a link, and links are not written through.")
+            raise
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise VaultError("Not a file.")
+            if st.st_size > MAX_NOTE_BYTES:
+                raise VaultError("That note is too large to edit (over 2 MB).")
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                return fh.read(MAX_NOTE_BYTES + 1), st
+        finally:
+            os.close(fd)
+
+    @classmethod
+    def _swap_in(cls, dfd: int, leaf: str, tmp: str, revision: Optional[str]) -> None:
+        """Put ``tmp`` in place of ``leaf`` without overwriting a change made by another process. POSIX has no
+        compare-and-swap rename, so the note is first moved aside (an atomic rename, which takes exactly the file
+        that was there), the moved file is checked against the revision, and only then is the new text linked in
+        (a link never replaces a name that appeared meanwhile). A changed note is put back and nothing is saved."""
+        probe = f".{secrets.token_hex(8)}.probe"
+        try:  # a filesystem without hard links cannot put a moved-aside note back safely: refuse before moving it
+            os.link(tmp, probe, src_dir_fd=dfd, dst_dir_fd=dfd)
+        except OSError as exc:
+            log.warning("advanced-vault: hard link failed: %s", exc)
+            raise VaultError(NO_LINKS)
+        os.unlink(probe, dir_fd=dfd)
+        bak = f".{secrets.token_hex(8)}.bak"
+        try:
+            os.rename(leaf, bak, src_dir_fd=dfd, dst_dir_fd=dfd)
+        except FileNotFoundError:
+            raise VaultConflict("This note was moved or removed since you opened it.")
+        done = False
+        try:
+            moved = cls._read_leaf(dfd, bak)
+            if moved is None or hashlib.sha256(moved[0]).hexdigest() != revision:
+                raise VaultConflict("This note changed on disk while it was being saved. Nothing was saved.")
+            try:
+                os.link(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+            except FileExistsError:
+                raise VaultConflict("This note was changed on disk while it was being saved. Nothing was saved.")
+            done = True
+        finally:
+            if done:
+                os.unlink(bak, dir_fd=dfd)
+            else:  # restore the note that was moved aside, unless another process already made a new one
+                try:
+                    os.link(bak, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    os.unlink(bak, dir_fd=dfd)
+                except FileExistsError:
+                    # A concurrent writer claimed the original name. Keep that note and surface the
+                    # displaced original under a visible conflict name instead of leaving it hidden.
+                    while True:
+                        conflict = f"conflict-{secrets.token_hex(8)}.md"
+                        try:
+                            os.link(bak, conflict, src_dir_fd=dfd, dst_dir_fd=dfd)
+                            break
+                        except FileExistsError:
+                            continue
+                    os.unlink(bak, dir_fd=dfd)
+                    log.warning("advanced-vault: original note preserved as %s after a concurrent write", conflict)
+                    raise VaultConflict(f"This note changed on disk while it was being saved. The original was preserved as {conflict}.")
+                except OSError as exc:
+                    log.warning("advanced-vault: could not restore %s: %s", bak, exc)
+
+    def create_note(self, rel: Any, text: Any) -> dict:
+        """Make a new note (and any missing folders). Refuses a name that already exists."""
+        return self._write(rel, text, None, create=True)
+
+    def save_note(self, rel: Any, text: Any, revision: Any) -> dict:
+        """Replace a note's text. ``revision`` is the value ``note`` returned; a note that changed since is a
+        VaultConflict and nothing is written."""
+        if not isinstance(revision, str) or not REV_RE.match(revision):
+            raise VaultError("Missing note revision; reload the note first.")
+        return self._write(rel, text, revision, create=False)
+
+    def _write(self, rel: Any, text: Any, revision: Optional[str], create: bool) -> dict:
+        folders, leaf = self._write_target(rel)
+        if not isinstance(text, str) or "\x00" in text:
+            raise VaultError("Not note text.")
+        try:
+            data = text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+        except UnicodeEncodeError:
+            raise VaultError("The text has characters that cannot be saved as UTF-8.")
+        if len(data) > MAX_NOTE_BYTES:
+            raise VaultError("That note is too large to save (over 2 MB).")
+        with _write_lock:
+            try:
+                return self._write_locked(rel, folders, leaf, data, revision, create)
+            except VaultError:
+                raise
+            except OSError as exc:
+                log.warning("advanced-vault: write failed: %s", exc)
+                raise VaultError("The note could not be written.")
+
+    def _write_locked(self, rel: str, folders: list[str], leaf: str, data: bytes, revision: Optional[str],
+                      create: bool) -> dict:
+        dfd = self._open_dir(folders, create)
+        tmp: Optional[str] = None
+        try:
+            current = self._read_leaf(dfd, leaf)
+            before = None
+            if create:
+                if current is not None:
+                    raise VaultConflict("A note with that name already exists.")
+            else:
+                if current is None:
+                    raise VaultConflict("This note was moved or removed since you opened it.")
+                raw, before = current
+                if hashlib.sha256(raw).hexdigest() != revision:
+                    raise VaultConflict("This note changed on disk since you opened it. Nothing was saved.")
+                try:
+                    raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise VaultError("That note is not valid UTF-8, so it is not edited here.")
+                if b"\r\n" in raw:  # keep a Windows-style file Windows-style
+                    data = data.replace(b"\n", b"\r\n")
+            tmp = f".{secrets.token_hex(8)}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                         0o666 if create else 0o600, dir_fd=dfd)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                if before is not None:
+                    os.fchmod(fh.fileno(), stat.S_IMODE(before.st_mode))
+                os.fsync(fh.fileno())
+            if create:
+                try:
+                    os.link(tmp, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)  # fails if the name appeared meanwhile
+                except FileExistsError:
+                    raise VaultConflict("A note with that name already exists.")
+                except OSError as exc:  # no hard links here, so there is no way to create without overwriting
+                    log.warning("advanced-vault: hard link failed: %s", exc)
+                    raise VaultError(NO_LINKS)
+            else:
+                self._swap_in(dfd, leaf, tmp, revision)
+            try:
+                os.fsync(dfd)
+            except OSError:
+                pass
+            st = os.stat(leaf, dir_fd=dfd, follow_symlinks=False)
+            return {"path": rel, "created": create, "revision": hashlib.sha256(data).hexdigest(),
+                    "modified": st.st_mtime, "size": st.st_size}
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp, dir_fd=dfd)
+                except OSError:
+                    pass
+            os.close(dfd)
 
     def image(self, rel: str) -> dict:
         path = self.resolve(rel)

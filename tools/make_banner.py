@@ -8,7 +8,7 @@ import os, pathlib, subprocess, sys, tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 OUT = pathlib.Path(tempfile.mkdtemp(prefix="banners-"))
-EDGE = os.environ.get("EDGE", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+EDGE = os.environ.get("EDGE", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")  # or any Chromium
 
 NOISE = ("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'>"
          "<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/>"
@@ -49,7 +49,7 @@ def page(accent, short, tag, plugin_id, art):
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head>
 <body style="--a:{accent}"><div class="rule"></div>
 <div class="left"><div class="kicker"><b>Advanced</b> plugins &middot; by catduckgnaf</div>
-<h1>Advanced<br><span>{short}</span></h1><p class="tag">{tag}</p><div class="ver">{plugin_id}</div></div>
+<h1><span>{short}</span></h1><p class="tag">{tag}</p><div class="ver">{plugin_id}</div></div>
 <div class="right">{art}</div></body></html>"""
 
 VAULT = """
@@ -78,7 +78,7 @@ VAULT = """
  </div></div>"""
 
 PLUGINS = {
-    "advanced-vault": ("#6FB7A8", "Vault", "Your Obsidian vault, read only, in its own Hermes Desktop page.", VAULT),
+    "advanced-vault": ("#6FB7A8", "Obsidian", "Your Obsidian vaults as a tree, read and write, in their own Hermes Desktop page.", VAULT),
 }
 
 for name, (accent, short, tag, art) in PLUGINS.items():

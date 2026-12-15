@@ -1,7 +1,8 @@
 """Advanced Vault backend, mounted by Hermes at ``/api/plugins/advanced-vault/``.
 
 Transport only: ``service.py`` does the work. Hermes mounts this file only when the plugin is in
-``plugins.enabled``, and only for authenticated dashboard and Desktop clients. Every route reads; none writes.
+``plugins.enabled``, and only for authenticated dashboard and Desktop clients. Every route reads except ``POST /note/create`` and ``POST /note/save``, which write one Markdown note in
+a writable vault (see ``core``). There is no delete, rename or move route.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
 _PKG = Path(__file__).resolve().parent.parent
 _NAME = "advanced_vault_backend"
@@ -76,3 +78,23 @@ def search(vault: str = Query(max_length=80), q: str = Query(default="", max_len
 def resolve(vault: str = Query(max_length=80), target: str = Query(max_length=1024),
             source: str = Query(default="", max_length=1024)) -> dict:
     return _service().resolve(vault, target, source)
+
+
+class NewNote(BaseModel):
+    vault: str = Field(max_length=80)
+    path: str = Field(max_length=1024)
+    text: str = Field(default="", max_length=2 * 1024 * 1024)
+
+
+class SaveNote(NewNote):
+    revision: str = Field(max_length=64)
+
+
+@router.post("/note/create")
+def create_note(body: NewNote) -> dict:
+    return _service().create_note(body.vault, body.path, body.text)
+
+
+@router.post("/note/save")
+def save_note(body: SaveNote) -> dict:
+    return _service().save_note(body.vault, body.path, body.text, body.revision)
