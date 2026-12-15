@@ -618,7 +618,18 @@ class Vault:
                     os.link(bak, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
                     os.unlink(bak, dir_fd=dfd)
                 except FileExistsError:
-                    log.warning("advanced-vault: kept %s, the text another process saved over a note", bak)
+                    # A concurrent writer claimed the original name. Keep that note and surface the
+                    # displaced original under a visible conflict name instead of leaving it hidden.
+                    while True:
+                        conflict = f"conflict-{secrets.token_hex(8)}.md"
+                        try:
+                            os.link(bak, conflict, src_dir_fd=dfd, dst_dir_fd=dfd)
+                            break
+                        except FileExistsError:
+                            continue
+                    os.unlink(bak, dir_fd=dfd)
+                    log.warning("advanced-vault: original note preserved as %s after a concurrent write", conflict)
+                    raise VaultConflict(f"This note changed on disk while it was being saved. The original was preserved as {conflict}.")
                 except OSError as exc:
                     log.warning("advanced-vault: could not restore %s: %s", bak, exc)
 

@@ -218,6 +218,25 @@ def test_new_file_appearing_in_the_swap_gap_is_kept(vault, root, monkeypatch):
 
 
 @needs_nofollow
+def test_original_note_is_visible_after_swap_collision(vault, root, monkeypatch):
+    note = vault.note("index.md")
+    real = os.link
+
+    def appears(src, dst, **k):
+        if dst == "index.md" and src.endswith(".tmp"):
+            (root / "index.md").write_text("external")
+        return real(src, dst, **k)
+    monkeypatch.setattr(core.os, "link", appears)
+    with pytest.raises(core.VaultConflict, match="preserved as conflict-"):
+        vault.save_note("index.md", "mine", note["revision"])
+    assert (root / "index.md").read_text() == "external"
+    conflicts = list(root.glob("conflict-*.md"))
+    assert len(conflicts) == 1
+    assert conflicts[0].read_text().startswith("# Home")
+    assert not list(root.glob(".*.bak"))
+
+
+@needs_nofollow
 def test_create_does_not_overwrite_a_note_that_appears_during_the_write(vault, root, monkeypatch):
     real = os.link
 
