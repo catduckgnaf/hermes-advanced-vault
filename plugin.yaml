@@ -4,6 +4,7 @@ kind: standalone
 version: 0.1.0
 author: catduck
 homepage: https://github.com/catduckgnaf/hermes-advanced-vault
+image: https://raw.githubusercontent.com/catduckgnaf/hermes-advanced-vault/main/assets/catalog-banner.png
 description: >
   A read-only Obsidian vault viewer as its own page in Hermes Desktop: file tree, rendered Markdown, search,
   [[wikilinks]] and backlinks, properties, embedded images and an Open in Obsidian link. Shows the active
